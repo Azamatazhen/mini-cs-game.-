@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mini CS Shooter with Smoke & Fire</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#111; overflow:hidden; font-family:Arial, sans-serif; }
+  canvas { display:block; margin:auto; background: linear-gradient(#222,#111); }
+  #winScreen {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    background:rgba(0,0,0,0.85); color:#0f0;
+    display:flex; justify-content:center; align-items:center; flex-direction:column;
+    font-size:2em; display:none;
+    z-index:2;
+  }
+  #hintInput { font-size:1em; padding:10px; margin-top:20px; }
+  #startScreen {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    background:rgba(0,0,0,0.95); color:#0f0;
+    display:flex; justify-content:center; align-items:center; flex-direction:column;
+    font-size:2em;
+    z-index:2;
+  }
+  #startButton {
+    font-size:2em; padding:20px 40px; margin-top:20px; cursor:pointer;
+    background:#0f0; color:#000; border:none; border-radius:10px;
+  }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="800" height="600"></canvas>
+
+<div id="startScreen">
+  Нуртасак
+  <button id="startButton">Начать игру</button>
+</div>
+
+<div id="winScreen">
+  Вы выиграли! Введите слово:
+  <input id="hintInput" placeholder="Нуртасак молодец">
+</div>
+
+<audio id="shootSound" src="https://freesound.org/data/previews/341/341695_3248244-lq.mp3"></audio>
+<audio id="hitSound" src="https://freesound.org/data/previews/320/320181_5260871-lq.mp3"></audio>
+<audio id="winSound" src="https://freesound.org/data/previews/276/276033_5121236-lq.mp3"></audio>
+<audio id="loseSound" src="https://freesound.org/data/previews/331/331912_3248244-lq.mp3"></audio>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const shootSound = document.getElementById('shootSound');
+const hitSound = document.getElementById('hitSound');
+const winSound = document.getElementById('winSound');
+const loseSound = document.getElementById('loseSound');
+
+let player = { x: 400, y: 300, radius: 15, color: 'cyan', speed: 4, health: 100 };
+let bullets = [];
+let enemies = [];
+let particles = [];
+let walls = [];
+let smokeParticles = [];
+let score = 0;
+let gameOver = false;
+
+let camera = { x:0, y:0 };
+let miniMapScale = 0.2;
+let gameStarted = false;
+
+// Стены
+for(let i=0;i<5;i++){
+  walls.push({ x:Math.random()*700+50, y:Math.random()*500+50, width:Math.random()*100+50, height:20 });
+}
+
+// Враги
+const enemyTypes = [
+  { radius: 15, color: 'red', speed: 1, health: 3 },
+  { radius: 20, color: 'orange', speed: 0.8, health: 5 },
+  { radius: 10, color: 'purple', speed: 2, health: 2 }
+];
+
+function spawnEnemy(){
+  const type = enemyTypes[Math.floor(Math.random()*enemyTypes.length)];
+  const edge = Math.random() < 0.5 ? 'x' : 'y';
+  let x = Math.random()*canvas.width;
+  let y = Math.random()*canvas.height;
+  if(edge==='x') y = Math.random()<0.5?0:canvas.height;
+  else x = Math.random()<0.5?0:canvas.width;
+  enemies.push({ ...type, x, y });
+}
+
+// Движение игрока
+const keys = {};
+document.addEventListener('keydown', e=>keys[e.key]=true);
+document.addEventListener('keyup', e=>keys[e.key]=false);
+
+// Стрельба с огнем и дымом
+canvas.addEventListener('click', e=>{
+  if(!gameStarted) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX-rect.left + camera.x;
+  const my = e.clientY-rect.top + camera.y;
+  const angle = Math.atan2(my - player.y, mx - player.x);
+  const speed = 10;
+  bullets.push({ x: player.x, y: player.y, dx: Math.cos(angle)*speed, dy: Math.sin(angle)*speed, radius:5 });
+  shootSound.currentTime = 0; shootSound.play();
+  player.x -= Math.cos(angle)*2;
+  player.y -= Math.sin(angle)*2;
+
+  // Дымовой эффект
+  for(let i=0;i<5;i++){
+    smokeParticles.push({
+      x: player.x,
+      y: player.y,
+      dx: (Math.random()-0.5)*1.5,
+      dy: (Math.random()-1.5)*1.5,
+      radius: Math.random()*6+4,
+      alpha: 0.6
+    });
+  }
+});
+
+function createParticles(x,y,color){
+  for(let i=0;i<10;i++){
+    particles.push({
+      x, y,
+      dx:(Math.random()-0.5)*4,
+      dy:(Math.random()-0.5)*4,
+      radius: Math.random()*3+2,
+      color,
+      life:30
+    });
+  }
+}
+
+function rectCollideCircle(rect, circle){
+  const dx = Math.max(rect.x - circle.x, 0, circle.x - (rect.x+rect.width));
+  const dy = Math.max(rect.y - circle.y, 0, circle.y - (rect.y+rect.height));
+  return (dx*dx + dy*dy) < circle.radius*circle.radius;
+}
+
+function drawMiniMap(){
+  const mapWidth = canvas.width*miniMapScale;
+  const mapHeight = canvas.height*miniMapScale;
+  ctx.fillStyle='rgba(0,0,0,0.5)';
+  ctx.fillRect(10,10,mapWidth,mapHeight);
+
+  walls.forEach(w=>{
+    ctx.fillStyle='#555';
+    ctx.fillRect(10 + w.x*miniMapScale, 10 + w.y*miniMapScale, w.width*miniMapScale, w.height*miniMapScale);
+  });
+
+  enemies.forEach(e=>{
+    ctx.fillStyle=e.color;
+    ctx.beginPath();
+    ctx.arc(10 + e.x*miniMapScale, 10 + e.y*miniMapScale, e.radius*miniMapScale,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle='cyan';
+  ctx.beginPath();
+  ctx.arc(10 + player.x*miniMapScale, 10 + player.y*miniMapScale, player.radius*miniMapScale,0,Math.PI*2);
+  ctx.fill();
+}
+
+function gameLoop(){
+  if(!gameStarted) return;
+  if(gameOver) return;
+
+  // Игрок
+  if(keys['w']||keys['ArrowUp']) player.y -= player.speed;
+  if(keys['s']||keys['ArrowDown']) player.y += player.speed;
+  if(keys['a']||keys['ArrowLeft']) player.x -= player.speed;
+  if(keys['d']||keys['ArrowRight']) player.x += player.speed;
+
+  walls.forEach(w=>{
+    if(rectCollideCircle(w, player)){
+      if(player.x < w.x) player.x = w.x - player.radius;
+      if(player.x > w.x + w.width) player.x = w.x + w.width + player.radius;
+      if(player.y < w.y) player.y = w.y - player.radius;
+      if(player.y > w.y + w.height) player.y = w.y + w.height + player.radius;
+    }
+  });
+
+  bullets.forEach((b,i)=>{
+    b.x += b.dx;
+    b.y += b.dy;
+
+    enemies.forEach((e,j)=>{
+      const dist = Math.hypot(b.x-e.x, b.y-e.y);
+      if(dist < b.radius + e.radius){
+        e.health -= 1;
+        createParticles(b.x,b.y,'red');
+        hitSound.currentTime=0; hitSound.play();
+        bullets.splice(i,1);
+        if(e.health<=0){
+          enemies.splice(j,1);
+          score++;
+        }
+      }
+    });
+
+    walls.forEach(w=>{
+      if(rectCollideCircle(w, b)){
+        bullets.splice(i,1);
+      }
+    });
+
+    if(b.x<0||b.x>canvas.width||b.y<0||b.y>canvas.height) bullets.splice(i,1);
+  });
+
+  enemies.forEach((e)=>{
+    const angle = Math.atan2(player.y-e.y, player.x-e.x);
+    e.x += Math.cos(angle)*e.speed;
+    e.y += Math.sin(angle)*e.speed;
+
+    const dist = Math.hypot(player.x-e.x, player.y-e.y);
+    if(dist < player.radius + e.radius){
+      player.health -= 0.7;
+      createParticles(player.x,player.y,'red');
+    }
+
+    walls.forEach(w=>{
+      if(rectCollideCircle(w, e)){
+        e.x -= Math.cos(angle)*e.speed;
+        e.y -= Math.sin(angle)*e.speed;
+      }
+    });
+  });
+
+  if(Math.random()<0.02) spawnEnemy();
+
+  particles.forEach((p,i)=>{
+    p.x+=p.dx; p.y+=p.dy; p.life--;
+    if(p.life<=0) particles.splice(i,1);
+  });
+
+  smokeParticles.forEach((s,i)=>{
+    s.x+=s.dx; s.y+=s.dy; s.radius*=0.95; s.alpha*=0.95;
+    if(s.alpha<0.05) smokeParticles.splice(i,1);
+  });
+
+  camera.x = player.x - canvas.width/2;
+  camera.y = player.y - canvas.height/2;
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.save();
+  ctx.translate(-camera.x,-camera.y);
+
+  walls.forEach(w=>{
+    ctx.fillStyle = '#555';
+    ctx.fillRect(w.x,w.y,w.width,w.height);
+    ctx.strokeStyle = '#999';
+    ctx.strokeRect(w.x,w.y,w.width,w.height);
+  });
+
+  ctx.shadowBlur = 15; ctx.shadowColor = 'cyan';
+  ctx.fillStyle = player.color;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, player.radius,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  bullets.forEach(b=>{
+    ctx.fillStyle='yellow';
+    ctx.shadowBlur=10;
+    ctx.shadowColor='yellow';
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,b.radius,0,Math.PI*2);
+    ctx.fill();
+    ctx.shadowBlur=0;
+  });
+
+  enemies.forEach(e=>{
+    ctx.shadowBlur=10;
+    ctx.shadowColor=e.color;
+    ctx.fillStyle=e.color;
+    ctx.beginPath();
+    ctx.arc(e.x,e.y,e.radius,0,Math.PI*2);
+    ctx.fill();
+    ctx.shadowBlur=0;
+  });
+
+  particles.forEach(p=>{
+    ctx.fillStyle=p.color;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  smokeParticles.forEach(s=>{
+    ctx.fillStyle='rgba(200,200,200,'+s.alpha+')';
+    ctx.beginPath();
+    ctx.arc(s.x,s.y,s.radius,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  ctx.restore();
+
+  ctx.fillStyle='white';
+  ctx.font='20px Arial';
+  ctx.fillText('Здоровье: '+Math.floor(player.health),10,30);
+  ctx.fillText('Счёт: '+score,10,60);
+
+  drawMiniMap();
+
+  if(score>=15){
+    document.getElementById('winScreen').style.display='flex';
+    winSound.play();
+    gameOver=true;
+  }
+
+  if(player.health<=0){
+    ctx.fillStyle='red';
+    ctx.font='50px Arial';
+    ctx.fillText('Зачаганск сука!',canvas.width/2-150,canvas.height/2);
+    loseSound.play();
+    gameOver=true;
+  }
+
+  if(!gameOver) requestAnimationFrame(gameLoop);
+}
+
+document.getElementById('startButton').addEventListener('click', ()=>{
+  gameStarted = true;
+  document.getElementById('startScreen').style.display='none';
+  gameLoop();
+});
+</script>
+</body>
+</html>
